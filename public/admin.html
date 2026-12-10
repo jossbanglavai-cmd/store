@@ -1436,11 +1436,12 @@
         // 2. Save active categories with their current products list
         for (let idx = 0; idx < globalCategories.length; idx++) {
           const cat = globalCategories[idx];
+          const cleanProducts = JSON.parse(JSON.stringify((Array.isArray(cat.products) ? cat.products : []).filter(Boolean)));
           await db.collection('categories').doc(cat.id).set({
             id: cat.id,
-            name: cat.name,
+            name: cat.name || 'Category',
             priority: Number(cat.priority || (idx + 1)),
-            products: Array.isArray(cat.products) ? cat.products : [],
+            products: cleanProducts,
             updatedAt: new Date().toISOString()
           });
         }
