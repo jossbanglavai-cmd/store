@@ -1229,7 +1229,7 @@
       }
 
       const newProd = {
-        id: editingProduct ? editingProduct.id : ('prod_' + Date.now()),
+        id: (editingProduct && editingProduct.id) ? editingProduct.id : ('prod_' + Date.now()),
         name: title,
         title: title,
         subcategory: subcat,
