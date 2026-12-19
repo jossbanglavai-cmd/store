@@ -1629,10 +1629,11 @@ async function togglePackageStock(cIdx, pIdx, pkgIdx) {
         const catRef = catId ? db.collection('categories').doc(catId) : null;
 
         let stockChanged = false;
+        let refundedNow = 0;
         let orderData = preOrderData;
 
         await db.runTransaction(async (tx) => {
-          // সবসময় সরাসরি Firestore থেকে তাজা (live) স্টক পড়বে, পুরোনো মেমোরি ব্যবহার করবে না!
+          // 1. প্রথমে সব লাইভ ডাটা Firestore থেকে পড়া
           const freshOrderSnap = await tx.get(orderRef);
           if (!freshOrderSnap.exists) return;
           const freshOrder = freshOrderSnap.data() || {};
@@ -1646,42 +1647,76 @@ async function togglePackageStock(cIdx, pIdx, pkgIdx) {
             delta = 1;
           }
 
-          if (delta !== 0 && catRef) {
-            const freshCatSnap = await tx.get(catRef);
-            if (freshCatSnap.exists) {
-              const freshCat = freshCatSnap.data() || {};
-              const products = JSON.parse(
-                JSON.stringify((Array.isArray(freshCat.products) ? freshCat.products : []).filter(Boolean))
-              );
-              const targetProd = products.find(
-                p => ((p?.name || p?.title || '').trim().toLowerCase()) === prodName
-              );
-              if (targetProd) {
-                const pkgs = Array.isArray(targetProd.packages) ? targetProd.packages : [];
-                let targetPkg = pkgs.find(pk => ((pk?.name || '').trim().toLowerCase()) === pkgName);
-                if (!targetPkg && pkgs.length === 1) targetPkg = pkgs[0];
+          // Wallet Pay রিফান্ড চেক (আগে রিফান্ড না হয়ে থাকলে শুধু একবারই ফেরত যাবে)
+          const payMethod = String(freshOrder.paymentMethod || freshOrder.method || '').trim().toLowerCase();
+          const isWalletOrder = payMethod.includes('wallet');
+          const refundAmount = Number(freshOrder.amount || freshOrder.price || 0);
+          const userEmail = (freshOrder.userEmail || '').trim().toLowerCase();
+          const shouldRefund =
+            status === 'cancelled' &&
+            isWalletOrder &&
+            refundAmount > 0 &&
+            Boolean(userEmail) &&
+            !Boolean(freshOrder.refunded);
 
-                if (targetPkg && typeof targetPkg.stock === 'number' && !isNaN(targetPkg.stock)) {
-                  targetPkg.stock = Math.max(0, targetPkg.stock + delta);
-                  if (targetPkg.stock === 0) {
-                    targetPkg.status = 'out';
-                  } else if (delta > 0 && targetPkg.stock > 0 && targetPkg.status === 'out') {
-                    targetPkg.status = 'in';
-                  }
-                  tx.set(catRef, { products, updatedAt: new Date().toISOString() }, { merge: true });
-                  tx.update(orderRef, { status, stockDeducted: delta === -1 });
-                  stockChanged = true;
-                  return;
+          const userRef = shouldRefund ? db.collection('users').doc(userEmail) : null;
+
+          // 2. সব রিড (tx.get) লেখার আগে সম্পন্ন করা
+          const freshCatSnap = (delta !== 0 && catRef) ? await tx.get(catRef) : null;
+          const freshUserSnap = userRef ? await tx.get(userRef) : null;
+
+          const orderUpdate = { status };
+
+          // 3. স্টক আপডেট (প্রয়োজন হলে)
+          if (delta !== 0 && catRef && freshCatSnap && freshCatSnap.exists) {
+            const freshCat = freshCatSnap.data() || {};
+            const products = JSON.parse(
+              JSON.stringify((Array.isArray(freshCat.products) ? freshCat.products : []).filter(Boolean))
+            );
+            const targetProd = products.find(
+              p => ((p?.name || p?.title || '').trim().toLowerCase()) === prodName
+            );
+            if (targetProd) {
+              const pkgs = Array.isArray(targetProd.packages) ? targetProd.packages : [];
+              let targetPkg = pkgs.find(pk => ((pk?.name || '').trim().toLowerCase()) === pkgName);
+              if (!targetPkg && pkgs.length === 1) targetPkg = pkgs[0];
+
+              if (targetPkg && typeof targetPkg.stock === 'number' && !isNaN(targetPkg.stock)) {
+                targetPkg.stock = Math.max(0, targetPkg.stock + delta);
+                if (targetPkg.stock === 0) {
+                  targetPkg.status = 'out';
+                } else if (delta > 0 && targetPkg.stock > 0 && targetPkg.status === 'out') {
+                  targetPkg.status = 'in';
                 }
+                tx.set(catRef, { products, updatedAt: new Date().toISOString() }, { merge: true });
+                orderUpdate.stockDeducted = (delta === -1);
+                stockChanged = true;
               }
             }
           }
 
-          tx.update(orderRef, { status });
+          // 4. Wallet Pay হলে টাকা ইউজারের ওয়ালেটে ফেরত পাঠানো
+          if (shouldRefund && userRef) {
+            const currentBalance = Number((freshUserSnap && freshUserSnap.exists) ? (freshUserSnap.data().balance || 0) : 0);
+            const newBalance = Math.max(0, currentBalance + refundAmount);
+            tx.set(userRef, {
+              balance: newBalance,
+              updatedAt: new Date().toISOString()
+            }, { merge: true });
+            orderUpdate.refunded = true;
+            orderUpdate.refundedAmount = refundAmount;
+            refundedNow = refundAmount;
+          }
+
+          // 5. অর্ডার স্ট্যাটাস আপডেট
+          tx.update(orderRef, orderUpdate);
         });
 
         if (stockChanged) {
           await loadCategoriesData();
+        }
+        if (refundedNow > 0 && typeof loadUsersData === 'function') {
+          loadUsersData();
         }
 
         // Synchronize with user's orders array in users collection
@@ -1703,7 +1738,11 @@ async function togglePackageStock(cIdx, pIdx, pkgIdx) {
           console.warn("User orders sync warning:", e);
         }
 
-        showToast(`অর্ডার স্ট্যাটাস সফলভাবে আপডেট করা হয়েছে!`);
+        if (refundedNow > 0) {
+          showToast(`অর্ডার বাতিল হয়েছে এবং ৳${refundedNow} ওয়ালেটে রিফান্ড হয়েছে!`);
+        } else {
+          showToast(`অর্ডার স্ট্যাটাস সফলভাবে আপডেট করা হয়েছে!`);
+        }
         loadOrdersData();
       } catch (err) {
         alert('অর্ডার আপডেট করতে সমস্যা হয়েছে: ' + err.message);
