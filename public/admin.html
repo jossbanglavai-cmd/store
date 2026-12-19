@@ -175,13 +175,15 @@
             </div>
 
             <!-- MULTIPLE PACKAGES SECTION -->
-            <div class="border border-slate-800 rounded-xl p-3 bg-slate-950/50 space-y-2">
-              <label class="block text-xs font-bold text-amber-400 flex items-center justify-between">
-                <span>প্যাকেজ এবং প্রাইস তালিকা (ঐচ্ছিক)</span>
-                <span class="text-[10px] text-slate-400 font-normal">কমা দিয়ে আলাদা করুন</span>
-              </label>
-              <textarea id="prodPackagesInput" rows="2" placeholder="যেমন: 1 Screen:160, 2 Screen:300, Full Account:1200" class="w-full bg-slate-950 border border-slate-700 rounded-xl p-2.5 text-xs text-white focus:outline-none focus:border-amber-500"></textarea>
-              <p class="text-[10px] text-slate-500">বিন্যাস: প্যাকেজ নাম:মূল্য, প্যাকেজ নাম:মূল্য (যেমন: `7 Days:50, 1 Month:180`)। ফাকা রাখলে মূল অফার প্রাইস ও মেয়াদ দিয়ে একটি ডিফল্ট প্যাকেজ তৈরি হবে।</p>
+            <div class="border border-slate-800 rounded-xl p-3 bg-slate-950/50 space-y-2.5">
+              <div class="flex items-center justify-between">
+                <label class="text-xs font-bold text-amber-400">প্যাকেজ, দাম ও স্টক তালিকা (ঐচ্ছিক)</label>
+                <button type="button" onclick="addPackageRow()" class="bg-amber-500 hover:bg-amber-600 text-slate-950 text-[11px] font-bold px-2.5 py-1 rounded-lg cursor-pointer transition">
+                  + প্যাকেজ যোগ করুন
+                </button>
+              </div>
+              <div id="prodPackagesList" class="space-y-2"></div>
+              <p class="text-[10px] text-slate-500">স্টকের ঘর খালি রাখলে আনলিমিটেড থাকবে (সাইটে সংখ্যা দেখাবে না)। সংখ্যা দিলে অর্ডার প্লেস হলেই ১টি কমবে এবং Cancel হলে ব্যাক করবে।</p>
             </div>
 
             <div>
@@ -1137,7 +1139,7 @@
           html += `<p class="text-xs text-slate-500 italic">এই ক্যাটেগরিতে কোনো প্রোডাক্ট নেই।</p>`;
         } else {
           cat.products.forEach((prod, pIdx) => {
-            const hasMultiplePackages = prod.packages && prod.packages.length > 1;
+            const hasMultiplePackages = prod.packages && prod.packages.length > 0;
             html += `
               <div class="bg-slate-900 border border-slate-800 rounded-lg p-3 flex flex-col sm:flex-row items-center justify-between gap-3">
                 <div class="flex items-center gap-3 w-full sm:w-auto">
@@ -1151,8 +1153,12 @@
                       ${prod.inputLabel ? ` • [${prod.inputLabel}]` : ''}
                     </p>
                     ${hasMultiplePackages ? `
-                      <div class="flex flex-wrap gap-1 mt-1">
-                        ${prod.packages.map(p => `<span class="text-[9px] bg-slate-950/80 text-amber-500/80 px-1.5 py-0.5 rounded border border-slate-800">${p.name}: ৳${p.price}</span>`).join('')}
+                      <div class="flex flex-wrap gap-1.5 mt-1.5">
+                        ${prod.packages.map((p, pkgIdx) => {
+                          const pkgOut = p.status === 'out' || (typeof p.stock === 'number' && p.stock <= 0);
+                          const stockTxt = typeof p.stock === 'number' ? ` • স্টক: ${p.stock}` : '';
+                          return `<div class="inline-flex items-center rounded border overflow-hidden ${pkgOut ? 'border-red-500/30 bg-red-500/10' : 'border-slate-700 bg-slate-950/80'}"><button type="button" onclick="togglePackageStock(${cIdx}, ${pIdx}, ${pkgIdx})" title="ক্লিক করে In/Out Stock পরিবর্তন করুন" class="text-[10px] px-1.5 py-0.5 cursor-pointer transition ${pkgOut ? 'text-red-400 line-through' : 'text-amber-400 hover:text-emerald-400'}">${p.name}: ৳${p.price}${stockTxt} (${pkgOut ? 'Out' : 'In'})</button><button type="button" onclick="editPackageStock(${cIdx}, ${pIdx}, ${pkgIdx})" title="স্টক সংখ্যা এডিট করুন" class="text-[10px] px-1.5 py-0.5 border-l border-slate-700 text-blue-400 hover:bg-blue-500/20 cursor-pointer"><i class="fa-solid fa-pen"></i></button></div>`;
+                        }).join('')}
                       </div>
                     ` : ''}
                   </div>
@@ -1203,28 +1209,31 @@
       const inputLabel = document.getElementById('prodInputLabel').value.trim() || 'Player ID / UID';
       const status = document.getElementById('prodStock').value;
       const description = document.getElementById('prodDesc').value.trim();
-      const packagesText = document.getElementById('prodPackagesInput').value.trim();
-
-      // Process packages list
+      // Process packages list with optional stock & status
       let parsedPackages = [];
-      if (packagesText) {
-        const parts = packagesText.split(',');
-        parts.forEach(p => {
-          const inner = p.split(':');
-          if (inner.length >= 2) {
-            parsedPackages.push({
-              name: inner[0].trim(),
-              price: Number(inner[1].trim()) || 0
-            });
+      document.querySelectorAll('#prodPackagesList .pkg-row').forEach(row => {
+        const pName = (row.querySelector('.pkg-name')?.value || '').trim();
+        const pPrice = Number(row.querySelector('.pkg-price')?.value) || 0;
+        const pStockRaw = (row.querySelector('.pkg-stock')?.value || '').trim();
+        let pStatus = row.querySelector('.pkg-status')?.value === 'out' ? 'out' : 'in';
+
+        if (pName) {
+          const pkgObj = { name: pName, price: pPrice, status: pStatus };
+          if (pStockRaw !== '') {
+            const stockNum = Math.max(0, Math.floor(Number(pStockRaw) || 0));
+            pkgObj.stock = stockNum;
+            if (stockNum === 0) pkgObj.status = 'out';
           }
-        });
-      }
+          parsedPackages.push(pkgObj);
+        }
+      });
 
       // Default packages fallback
       if (parsedPackages.length === 0) {
         parsedPackages.push({
           name: duration || 'Standard Package',
-          price: Number(offerPrice)
+          price: Number(offerPrice),
+          status: status === 'out' ? 'out' : 'in'
         });
       }
 
@@ -1284,6 +1293,7 @@
           globalCategories[catIdx].products.unshift(newProd);
         }
         document.getElementById('productForm').reset();
+        const pkgListEl = document.getElementById('prodPackagesList'); if (pkgListEl) pkgListEl.innerHTML = '';
         showToast('প্রোডাক্ট সফলভাবে সংরক্ষণ করা হয়েছে!');
       }
 
@@ -1324,21 +1334,50 @@
       document.getElementById('prodStock').value = prod.status === 'out' ? 'out' : 'in';
       document.getElementById('prodDesc').value = prod.description || '';
 
-      if (prod.packages && Array.isArray(prod.packages)) {
-        document.getElementById('prodPackagesInput').value = prod.packages.map(p => `${p.name}:${p.price}`).join(', ');
-      } else {
-        document.getElementById('prodPackagesInput').value = '';
+      const pkgListEl = document.getElementById('prodPackagesList');
+      if (pkgListEl) {
+        pkgListEl.innerHTML = '';
+        if (prod.packages && Array.isArray(prod.packages)) {
+          prod.packages.forEach(p => addPackageRow(p));
+        }
       }
 
       document.getElementById('productForm').scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
 
+    function addPackageRow(pkg) {
+      const list = document.getElementById('prodPackagesList');
+      if (!list) return;
+      const nameVal = (pkg && pkg.name) ? String(pkg.name).replace(/"/g, '&quot;') : '';
+      const priceVal = (pkg && pkg.price !== undefined && pkg.price !== null) ? pkg.price : '';
+      const stockVal = (pkg && typeof pkg.stock === 'number' && !isNaN(pkg.stock)) ? pkg.stock : '';
+      const statusVal = (pkg && (pkg.status === 'out' || (typeof pkg.stock === 'number' && pkg.stock <= 0))) ? 'out' : 'in';
+
+      const row = document.createElement('div');
+      row.className = 'pkg-row grid grid-cols-2 sm:grid-cols-12 gap-1.5 items-center bg-slate-900 border border-slate-800 p-2 rounded-lg';
+      row.innerHTML = `
+        <input type="text" class="pkg-name col-span-2 sm:col-span-4 bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-white focus:outline-none focus:border-amber-500" placeholder="প্যাকেজের নাম" value="${nameVal}">
+        <input type="number" class="pkg-price col-span-1 sm:col-span-2 bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-white focus:outline-none focus:border-amber-500" placeholder="দাম" value="${priceVal}">
+        <input type="number" min="0" class="pkg-stock col-span-1 sm:col-span-3 bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-white focus:outline-none focus:border-amber-500" placeholder="স্টক (ঐচ্ছিক)" value="${stockVal}">
+        <select class="pkg-status col-span-1 sm:col-span-2 bg-slate-950 border border-slate-700 rounded-lg px-1 py-1.5 text-[10px] text-white focus:outline-none focus:border-amber-500">
+          <option value="in" ${statusVal === 'in' ? 'selected' : ''}>In Stock</option>
+          <option value="out" ${statusVal === 'out' ? 'selected' : ''}>Out</option>
+        </select>
+        <button type="button" onclick="this.closest('.pkg-row').remove()" class="col-span-1 sm:col-span-1 text-red-400 hover:text-red-300 text-xs py-1 flex items-center justify-center cursor-pointer" title="মুছুন">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      `;
+      list.appendChild(row);
+    }
+
     function resetProductForm() {
       editingProduct = null;
       document.getElementById('productForm').reset();
+      const pkgListEl = document.getElementById('prodPackagesList');
+      if (pkgListEl) pkgListEl.innerHTML = '';
       document.getElementById('productFormTitle').innerHTML = '<i class="fa-solid fa-plus-circle"></i> নতুন প্রোডাক্ট যোগ করুন';
       document.getElementById('saveProductBtnText').innerText = 'প্রোডাক্ট সেভ করুন';
-      
+
       const cancelBtn = document.getElementById('cancelEditBtn');
       if (cancelBtn) {
         cancelBtn.remove();
@@ -1396,7 +1435,46 @@
       renderProductList(globalCategories);
       showToast('স্টক স্ট্যাটাস পরিবর্তন করা হয়েছে');
     }
+async function togglePackageStock(cIdx, pIdx, pkgIdx) {
+      const pkg = globalCategories[cIdx]?.products?.[pIdx]?.packages?.[pkgIdx];
+      if (!pkg) return;
+      const isOut = pkg.status === 'out' || (typeof pkg.stock === 'number' && pkg.stock <= 0);
+      if (isOut) {
+        pkg.status = 'in';
+        if (typeof pkg.stock === 'number' && pkg.stock <= 0) {
+          pkg.stock = 1;
+        }
+      } else {
+        pkg.status = 'out';
+      }
+      await syncCategoriesToFirestore();
+      renderProductList(globalCategories);
+      showToast('প্যাকেজের স্টক স্ট্যাটাস পরিবর্তন হয়েছে!');
+    }
 
+    async function editPackageStock(cIdx, pIdx, pkgIdx) {
+      const pkg = globalCategories[cIdx]?.products?.[pIdx]?.packages?.[pkgIdx];
+      if (!pkg) return;
+      const current = typeof pkg.stock === 'number' ? String(pkg.stock) : '';
+      const input = prompt(`'${pkg.name}' প্যাকেজের স্টক সংখ্যা লিখুন (খালি রাখলে আনলিমিটেড):`, current);
+      if (input === null) return;
+      const trimmed = input.trim();
+      if (trimmed === '') {
+        delete pkg.stock;
+        pkg.status = 'in';
+      } else {
+        const num = Number(trimmed);
+        if (isNaN(num) || num < 0) {
+          alert('সঠিক স্টক সংখ্যা লিখুন (০ বা তার বেশি)');
+          return;
+        }
+        pkg.stock = Math.floor(num);
+        pkg.status = pkg.stock === 0 ? 'out' : 'in';
+      }
+      await syncCategoriesToFirestore();
+      renderProductList(globalCategories);
+      showToast('প্যাকেজের স্টক আপডেট করা হয়েছে!');
+    }
     async function deleteProduct(cIdx, pIdx) {
       if (!confirm('আপনি কি নিশ্চিত যে এই প্রোডাক্টটি মুছে ফেলতে চান?')) return;
       globalCategories[cIdx].products.splice(pIdx, 1);
@@ -1518,14 +1596,75 @@
       }
     }
 
+    async function adjustPackageStockForOrder(orderData, delta) {
+      if (!orderData || !delta) return false;
+      const prodName = (orderData.productName || orderData.product || '').trim().toLowerCase();
+      const pkgName = (orderData.packageName || orderData.package || '').trim().toLowerCase();
+      if (!prodName) return false;
+
+      if (!Array.isArray(globalCategories) || globalCategories.length === 0) {
+        await loadCategoriesData();
+      }
+
+      let changed = false;
+      for (let c = 0; c < globalCategories.length; c++) {
+        const prods = globalCategories[c].products || [];
+        for (let p = 0; p < prods.length; p++) {
+          const prod = prods[p];
+          const currentProdName = (prod.name || prod.title || '').trim().toLowerCase();
+          if (currentProdName !== prodName) continue;
+
+          const pkgs = Array.isArray(prod.packages) ? prod.packages : [];
+          let targetPkg = pkgs.find(pk => (pk.name || '').trim().toLowerCase() === pkgName);
+          if (!targetPkg && pkgs.length === 1) targetPkg = pkgs[0];
+
+          if (targetPkg && typeof targetPkg.stock === 'number' && !isNaN(targetPkg.stock)) {
+            targetPkg.stock = Math.max(0, targetPkg.stock + delta);
+            if (targetPkg.stock === 0) {
+              targetPkg.status = 'out';
+            } else if (delta > 0 && targetPkg.stock > 0 && targetPkg.status === 'out') {
+              targetPkg.status = 'in';
+            }
+            changed = true;
+          }
+          break;
+        }
+        if (changed) break;
+      }
+
+      if (changed) {
+        await syncCategoriesToFirestore();
+        renderProductList(globalCategories);
+      }
+      return changed;
+    }
+
     async function updateOrderStatus(orderId, status) {
       try {
-        await db.collection('orders').doc(orderId).update({ status });
+        const orderRef = db.collection('orders').doc(orderId);
+        const orderDoc = await orderRef.get();
+        const orderData = orderDoc.exists ? orderDoc.data() : null;
+        const prevDeducted = Boolean(orderData?.stockDeducted);
+
+        const updatePayload = { status };
+
+        // Pending অবস্থায় আগেই কমে থাকলে Completed-এ আর কমবে না। Cancel হলে ব্যাক করবে।
+        if (status === 'completed' && !prevDeducted && orderData) {
+          const didDeduct = await adjustPackageStockForOrder(orderData, -1);
+          if (didDeduct) {
+            updatePayload.stockDeducted = true;
+          }
+        } else if (status === 'cancelled' && prevDeducted && orderData) {
+          const didRestore = await adjustPackageStockForOrder(orderData, 1);
+          if (didRestore) {
+            updatePayload.stockDeducted = false;
+          }
+        }
+
+        await orderRef.update(updatePayload);
 
         // Synchronize with user's orders array in users collection
         try {
-          const orderDoc = await db.collection('orders').doc(orderId).get();
-          const orderData = orderDoc.exists ? orderDoc.data() : null;
           const userEmail = (orderData?.userEmail || '').trim().toLowerCase();
           const mappedStatus = status === 'completed' ? 'Success' : status === 'cancelled' ? 'Cancelled' : 'Pending';
 
