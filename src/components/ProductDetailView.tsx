@@ -46,8 +46,17 @@ export const ProductDetailView: React.FC<Props> = ({
   relatedProducts = [],
   onOpenAddMoney
 }) => {
+  const isPkgOutOfStock = (pkg: Package): boolean =>
+    pkg.status === 'out' || (typeof pkg.stock === 'number' && pkg.stock <= 0);
+
+  const allOutOfStock =
+    product.status === 'out' ||
+    (product.packages.length > 0 && product.packages.every(isPkgOutOfStock));
+
   const [selectedPkg, setSelectedPkg] = useState<Package>(
-    product.packages && product.packages.length > 0 ? product.packages[0] : { name: "Standard", price: 100 }
+    product.packages && product.packages.length > 0
+      ? product.packages.find((p) => !isPkgOutOfStock(p)) || product.packages[0]
+      : { name: "Standard", price: 100 }
   );
   const [playerInfo, setPlayerInfo] = useState('');
   const [payType, setPayType] = useState<'direct' | 'wallet'>('wallet');
@@ -77,7 +86,10 @@ export const ProductDetailView: React.FC<Props> = ({
       onRequireLogin();
       return;
     }
-
+if (allOutOfStock || isPkgOutOfStock(selectedPkg)) {
+      setErrorMsg('এই প্যাকেজটি বর্তমানে স্টকে নেই (Out of Stock)।');
+      return;
+    }
     if (!playerInfo.trim()) {
       setErrorMsg(product.inputLabel ? `${product.inputLabel} প্রদান করুন` : 'প্রয়োজনীয় তথ্য বা আইডি প্রদান করুন');
       const inputEl = document.getElementById('player-info-input');
@@ -191,8 +203,12 @@ export const ProductDetailView: React.FC<Props> = ({
                   }}
                 />
               </div>
-              <span className="absolute bottom-0 right-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-black dark:bg-white text-white dark:text-black shadow-md border border-amber-400/40">
-                ইন স্টক
+              <span className={`absolute bottom-0 right-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold shadow-md border ${
+                allOutOfStock
+                  ? 'bg-red-600 text-white border-red-400/50'
+                  : 'bg-black dark:bg-white text-white dark:text-black border-amber-400/40'
+              }`}>
+                {allOutOfStock ? 'স্টক শেষ' : 'ইন স্টক'}
               </span>
             </div>
 
@@ -331,34 +347,57 @@ export const ProductDetailView: React.FC<Props> = ({
 
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
                 {product.packages.map((pkg, idx) => {
-                  const isSelected = selectedPkg.name === pkg.name;
+                  const pkgOut = isPkgOutOfStock(pkg);
+                  const hasStockCount = typeof pkg.stock === 'number' && Number.isFinite(pkg.stock);
+                  const isSelected = !pkgOut && selectedPkg.name === pkg.name;
                   return (
                     <button
                       type="button"
                       key={idx}
+                      disabled={pkgOut}
                       onClick={() => {
+                        if (pkgOut) return;
                         setSelectedPkg(pkg);
                         if (errorMsg) setErrorMsg('');
                       }}
-                      className={`p-3 rounded-xl border text-left flex flex-col justify-between transition relative cursor-pointer ${
-                        isSelected
-                          ? 'border-black dark:border-white bg-black dark:bg-white text-white dark:text-black shadow-md ring-2 ring-black/10 dark:ring-white/20'
-                          : 'border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-[#1a1d26] hover:bg-gray-100 dark:hover:bg-gray-800 text-gray-800 dark:text-gray-200'
+                      className={`p-3 rounded-xl border text-left flex flex-col justify-between transition relative ${
+                        pkgOut
+                          ? 'border-red-200 dark:border-red-900/50 bg-red-50/60 dark:bg-red-950/20 text-gray-400 dark:text-gray-500 opacity-65 cursor-not-allowed'
+                          : isSelected
+                          ? 'border-black dark:border-white bg-black dark:bg-white text-white dark:text-black shadow-md ring-2 ring-black/10 dark:ring-white/20 cursor-pointer'
+                          : 'border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-[#1a1d26] hover:bg-gray-100 dark:hover:bg-gray-800 text-gray-800 dark:text-gray-200 cursor-pointer'
                       }`}
                     >
                       <div className="text-xs sm:text-sm font-semibold truncate mb-1">{pkg.name}</div>
-                      <div className="flex items-center justify-between">
+                      <div className="flex items-center justify-between gap-1">
                         <span className={`text-xs sm:text-sm font-bold font-mono ${
-                          isSelected ? 'text-amber-300 dark:text-amber-700' : 'text-emerald-600 dark:text-emerald-400'
+                          pkgOut
+                            ? 'text-gray-400 line-through'
+                            : isSelected
+                            ? 'text-amber-300 dark:text-amber-700'
+                            : 'text-emerald-600 dark:text-emerald-400'
                         }`}>
                           ৳{pkg.price}
                         </span>
                         {isSelected && (
-                          <div className="w-4 h-4 rounded-full bg-emerald-500 text-white flex items-center justify-center">
+                          <div className="w-4 h-4 rounded-full bg-emerald-500 text-white flex items-center justify-center flex-shrink-0">
                             <Check className="w-3 h-3 stroke-[3]" />
                           </div>
                         )}
                       </div>
+                      {pkgOut ? (
+                        <span className="mt-1.5 inline-block w-fit text-[10px] font-bold px-1.5 py-0.5 rounded bg-red-500/15 text-red-600 dark:text-red-400">
+                          স্টক শেষ
+                        </span>
+                      ) : hasStockCount ? (
+                        <span className={`mt-1.5 inline-block w-fit text-[10px] font-semibold px-1.5 py-0.5 rounded ${
+                          isSelected
+                            ? 'bg-emerald-500/20 text-emerald-300 dark:text-emerald-700'
+                            : 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
+                        }`}>
+                          স্টক: {pkg.stock} টি
+                        </span>
+                      ) : null}
                     </button>
                   );
                 })}
@@ -617,10 +656,12 @@ export const ProductDetailView: React.FC<Props> = ({
             {/* Submit / Confirm Button */}
             <button
               type="submit"
-              disabled={isSubmitting}
-              className="w-full py-3.5 bg-black dark:bg-white hover:bg-neutral-800 dark:hover:bg-gray-100 text-white dark:text-black rounded-xl font-bold text-sm tracking-wide transition flex items-center justify-center gap-2 shadow-lg cursor-pointer disabled:opacity-50"
+              disabled={isSubmitting || allOutOfStock || isPkgOutOfStock(selectedPkg)}
+              className="w-full py-3.5 bg-black dark:bg-white hover:bg-neutral-800 dark:hover:bg-gray-100 text-white dark:text-black rounded-xl font-bold text-sm tracking-wide transition flex items-center justify-center gap-2 shadow-lg cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
             >
-              {isSubmitting ? (
+              {allOutOfStock || isPkgOutOfStock(selectedPkg) ? (
+                <span>স্টক শেষ (Out of Stock)</span>
+              ) : isSubmitting ? (
                 <span>প্রসেসিং হচ্ছে, অনুগ্রহ করে অপেক্ষা করুন...</span>
               ) : !user.isLoggedIn ? (
                 <>
