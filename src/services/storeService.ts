@@ -9,7 +9,7 @@ import {
   GoogleAuthProvider,
   signInWithPopup
 } from 'firebase/auth';
-import { doc, getDoc, setDoc, getDocs, collection, deleteDoc, onSnapshot } from 'firebase/firestore';
+import { doc, getDoc, setDoc, getDocs, collection, deleteDoc, onSnapshot, runTransaction } from 'firebase/firestore';
 
 const FIREBASE_CONFIG = {
   projectId: "amarstore-e6a3f",
@@ -546,8 +546,9 @@ export async function fetchLiveCategories(): Promise<Category[]> {
           const packages = rawPackages.map((pkg: any) => ({
             name: pkg.name || "Standard",
             price: Number(pkg.price || 0),
+            status: (pkg.status === 'out' ? 'out' : 'in') as 'in' | 'out',
+            stock: typeof pkg.stock === 'number' && !isNaN(pkg.stock) ? pkg.stock : null,
           }));
-
           const prodName = p.name || p.title || "Product";
           const prodPrice = Number(p.price || p.offerPrice || 0);
           const finalPackages = packages.length > 0 ? packages : [{ name: p.duration || "Standard", price: prodPrice }];
@@ -657,7 +658,62 @@ export function getLocalOrders(userEmail?: string): Order[] {
     return [];
   }
 }
+async function deductPackageStockForOrder(productName: string, packageName: string): Promise<boolean> {
+  try {
+    const cleanProd = (productName || '').trim().toLowerCase();
+    const cleanPkg = (packageName || '').trim().toLowerCase();
+    if (!cleanProd) return false;
 
+    const snapshot = await getDocs(collection(db, 'categories'));
+    for (const docSnap of snapshot.docs) {
+      const data = docSnap.data() || {};
+      const rawProducts = Array.isArray(data.products) ? data.products : [];
+      const prodIndex = rawProducts.findIndex(
+        (p: any) => ((p?.name || p?.title || '').trim().toLowerCase()) === cleanProd
+      );
+      if (prodIndex === -1) continue;
+
+      const catRef = doc(db, 'categories', docSnap.id);
+      return await runTransaction(db, async (tx) => {
+        const freshSnap = await tx.get(catRef);
+        if (!freshSnap.exists()) return false;
+        const freshData = freshSnap.data() || {};
+        const products = JSON.parse(
+          JSON.stringify((Array.isArray(freshData.products) ? freshData.products : []).filter(Boolean))
+        );
+        const targetProd = products.find(
+          (p: any) => ((p?.name || p?.title || '').trim().toLowerCase()) === cleanProd
+        );
+        if (!targetProd) return false;
+
+        const pkgs = Array.isArray(targetProd.packages) ? targetProd.packages : [];
+        let targetPkg = pkgs.find((pk: any) => ((pk?.name || '').trim().toLowerCase()) === cleanPkg);
+        if (!targetPkg && pkgs.length === 1) targetPkg = pkgs[0];
+
+        if (!targetPkg || typeof targetPkg.stock !== 'number' || isNaN(targetPkg.stock)) {
+          return false;
+        }
+        if (targetPkg.stock <= 0) {
+          targetPkg.stock = 0;
+          targetPkg.status = 'out';
+          tx.set(catRef, { products, updatedAt: new Date().toISOString() }, { merge: true });
+          return false;
+        }
+
+        targetPkg.stock = Math.max(0, targetPkg.stock - 1);
+        if (targetPkg.stock === 0) {
+          targetPkg.status = 'out';
+        }
+        tx.set(catRef, { products, updatedAt: new Date().toISOString() }, { merge: true });
+        return true;
+      });
+    }
+    return false;
+  } catch (err) {
+    console.warn("Stock deduct on order notice:", err);
+    return false;
+  }
+}
 export function saveLocalOrder(order: Order, userEmail?: string): void {
   try {
     if (!userEmail) return;
@@ -670,6 +726,7 @@ export function saveLocalOrder(order: Order, userEmail?: string): void {
 
     // Also write directly to the top-level 'orders' collection in Firestore
     const orderDocRef = doc(db, 'orders', order.id);
+    const mappedStatus = order.status === 'Success' ? 'completed' : order.status === 'Cancel' ? 'cancelled' : 'pending';
     setDoc(orderDocRef, {
       id: order.id,
       userEmail: cleanEmail,
@@ -677,11 +734,20 @@ export function saveLocalOrder(order: Order, userEmail?: string): void {
       packageName: order.package,
       amount: order.price,
       targetAccount: order.playerInfo,
-      status: order.status === 'Success' ? 'completed' : order.status === 'Cancel' ? 'cancelled' : 'pending',
+      status: mappedStatus,
       paymentMethod: order.method,
       senderPhone: order.senderPhone || '',
       trxId: order.trx || '',
+      stockDeducted: false,
       createdAt: order.timestamp ? new Date(order.timestamp).toISOString() : new Date().toISOString()
+    }).then(async () => {
+      // অর্ডার প্লেস হলেই (Pending অবস্থায়ই) স্টক ১টি কমে যাবে
+      if (mappedStatus === 'pending' || mappedStatus === 'completed') {
+        const deducted = await deductPackageStockForOrder(order.product, order.package);
+        if (deducted) {
+          await setDoc(orderDocRef, { stockDeducted: true }, { merge: true });
+        }
+      }
     }).catch((err) => {
       console.warn("Direct order doc write notice:", err);
     });
@@ -947,6 +1013,8 @@ export function listenToLiveCategories(onUpdate: (categories: Category[]) => voi
         const packages = rawPackages.map((pkg: any) => ({
           name: pkg.name || "Standard",
           price: Number(pkg.price || 0),
+          status: (pkg.status === 'out' ? 'out' : 'in') as 'in' | 'out',
+          stock: typeof pkg.stock === 'number' && !isNaN(pkg.stock) ? pkg.stock : null,
         }));
 
         const prodName = p.name || p.title || "Product";
