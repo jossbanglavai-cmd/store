@@ -1722,7 +1722,7 @@ async function togglePackageStock(cIdx, pIdx, pkgIdx) {
         // Synchronize with user's orders array in users collection
         try {
           const userEmail = (orderData?.userEmail || '').trim().toLowerCase();
-          const mappedStatus = status === 'completed' ? 'Success' : status === 'cancelled' ? 'Cancelled' : 'Pending';
+          const mappedStatus = status === 'completed' ? 'Success' : status === 'Cancel' ? 'Cancel' : 'Pending';
 
           if (userEmail) {
             const userRef = db.collection('users').doc(userEmail);
