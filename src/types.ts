@@ -1,6 +1,8 @@
 export interface Package {
   name: string;
   price: number;
+  status?: 'in' | 'out';
+  stock?: number | null;
 }
 
 export interface Product {
